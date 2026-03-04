@@ -16,6 +16,8 @@ class LinkMarkerPlugin(BasePlugin):
 
         ('external_link_parameters', config_options.Type(dict, default={})),
         ('external_mail_parameters', config_options.Type(dict, default={})),
+
+        ('ignore_list', config_options.Type(list, default=[])),
     )
 
     def __init__(self):
@@ -33,6 +35,9 @@ class LinkMarkerPlugin(BasePlugin):
             p_external_link = re.compile('<a href="(http.*?)">(.*?)</a>')
             def repl_external_link(match):
                 href, content = match.group(1), match.group(2)
+                # Do not modify ignored urls
+                if href in self.config['ignore_list']:
+                    return f'<a href="{href}">{content}</a>'
                 parameters = self.build_parameters(self.config["external_link_parameters"])
                 # Do not add icon if the content contains an <img> tag
                 if re.search(r'<img\b', content, re.IGNORECASE):
