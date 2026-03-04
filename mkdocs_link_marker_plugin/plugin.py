@@ -1,10 +1,10 @@
 import re
-import yaml
-from pathlib import Path
-import logging
+
+from xml.etree import ElementTree
 
 from mkdocs.config import config_options
 from mkdocs.plugins import BasePlugin
+
 
 class LinkMarkerPlugin(BasePlugin):
     config_scheme = (
@@ -23,31 +23,59 @@ class LinkMarkerPlugin(BasePlugin):
     def __init__(self):
         self.enabled = True
 
-    @staticmethod
-    def build_parameters(parameters):
-        if not parameters:
-            return ''
-    
-        return ' ' + ' '.join([f'{k}={v}' for k, v in parameters.items()])
+    def element_string(self, element):
+        return ElementTree.tostring(element).decode().replace(" />", "></a>")
 
     def on_page_content(self, html, page, config, files):
-        if self.config['enable_external_link']:
-            p_external_link = re.compile('<a href="(http.*?)">(.*?)</a>')
-            def repl_external_link(match):
-                href, content = match.group(1), match.group(2)
-                # Do not modify ignored urls
-                if href in self.config['ignore_list']:
-                    return f'<a href="{href}">{content}</a>'
-                parameters = self.build_parameters(self.config["external_link_parameters"])
-                # Do not add icon if the content contains an <img> tag
-                if re.search(r'<img\b', content, re.IGNORECASE):
-                    return f'<a href="{href}"{parameters}>{content}</a>'
-                return f'<a href="{href}"{parameters}>{content}&nbsp;{self.config["icon_external_link"]}</a>'
-            html = p_external_link.sub(repl_external_link, html)
+        p_external_link = re.compile('<a (.*?)>(.*?)<\/a>')
+        return p_external_link.sub(self.repl_external_link, html)
 
-        if self.config['enable_mail']:
-            p_mail = re.compile('<a href="(mailto:.*?)">(.*?)</a>')
-            parameters = self.build_parameters(self.config["external_mail_parameters"])
-            html = p_mail.sub(f'<a href="\\1"{parameters}>\\2&nbsp;' + self.config['icon_mail'] + '</a>', html)
+    def repl_external_link(self, match):
+        raw_tag = match.group(0)
 
-        return html
+        element = None
+        try:
+            element = ElementTree.fromstring(raw_tag)
+        except ElementTree.ParseError:
+            return raw_tag
+        
+        href = element.attrib.get("href", "").lower()
+
+        # Do not modify ignored urls
+        if href in self.config['ignore_list']:
+            return self.element_string(element)
+
+        # mailto doesn't get any parameters
+        if href.startswith("mailto:"):
+            if self.config['enable_mail']:
+                element.text += f"\xa0{self.config["icon_mail"]}"
+            return self.element_string(element)
+
+        if not self.config["enable_external_link"]:
+            return self.element_string(element)
+
+        if not href and not element.text:
+            # print(self.element_string(element))
+            return self.element_string(element)
+
+        # Bail on every URL that isn't the HTTP(S) protocol
+        if not href.startswith("http"):
+            return self.element_string(element)
+
+        # And and/or update element attributes
+        for key, value in self.config["external_link_parameters"].items():
+            element.attrib[key] = value
+
+        # Do not add icon if the content contains an <img> tag
+        if element.findall("img"):
+            return self.element_string(element)
+
+        icon_target = element
+        if not element.text:
+            try:
+                icon_target = [x for x in list(element.iter())[1:] if x.text][0]
+            except:
+                icon_target.text = ""
+        icon_target.text += f"\xa0{self.config["icon_external_link"]}"
+
+        return self.element_string(element)
